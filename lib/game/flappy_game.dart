@@ -2,7 +2,9 @@ import 'dart:math';
 import 'package:flame/events.dart';
 import 'package:flame/game.dart';
 import 'package:flame/components.dart';
+import 'package:flame/parallax.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'bird.dart';
 import 'ground.dart';
 import 'pipe.dart';
@@ -12,21 +14,28 @@ class FlappyGame extends FlameGame with TapCallbacks, HasCollisionDetection {
   late Bird bird;
   late Ground ground;
   late TextComponent scoreText;
+  late TextComponent highScoreComponent;
   
   int score = 0;
-  GameState gameState = GameState.ready;
+  int highScore = 0;
+  GameState gameState = GameState.welcome;
   double pipeSpawnTimer = 0;
   final Random random = Random();
+  late SharedPreferences prefs;
 
   @override
   Future<void> onLoad() async {
     super.onLoad();
 
-    // Background
-    add(RectangleComponent(
-      size: size,
-      paint: Paint()..color = Colors.lightBlue,
-    ));
+    // Background Parallax
+    final parallax = await loadParallaxComponent(
+      [
+        ParallaxImageData('background.png'),
+      ],
+      baseVelocity: Vector2(20, 0),
+      velocityMultiplierDelta: Vector2(1.5, 1.0),
+    );
+    add(parallax);
 
     bird = Bird();
     ground = Ground();
@@ -44,17 +53,43 @@ class FlappyGame extends FlameGame with TapCallbacks, HasCollisionDetection {
       ),
     );
 
+    highScoreComponent = TextComponent(
+      text: 'HI: 0',
+      position: Vector2(size.x - 20, 40),
+      anchor: Anchor.topRight,
+      textRenderer: TextPaint(
+        style: const TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ),
+    );
+
     add(bird);
     add(ground);
     add(scoreText);
+    add(highScoreComponent);
 
-    resetGame();
+    bird.reset();
+
+    await _initPrefs();
+    
+    // Show welcome overlay initially
+    overlays.add('Welcome');
+    pauseEngine(); // Game starts paused in Welcome state
+  }
+
+  Future<void> _initPrefs() async {
+    prefs = await SharedPreferences.getInstance();
+    highScore = prefs.getInt('highScore') ?? 0;
+    highScoreComponent.text = 'HI: $highScore';
   }
 
   void resetGame() {
     score = 0;
     scoreText.text = '0';
-    gameState = GameState.ready;
+    gameState = GameState.playing;
     bird.reset();
     pipeSpawnTimer = 0;
     
@@ -67,11 +102,19 @@ class FlappyGame extends FlameGame with TapCallbacks, HasCollisionDetection {
 
   void startGame() {
     gameState = GameState.playing;
+    resumeEngine();
   }
 
   void gameOver() {
     gameState = GameState.gameOver;
     pauseEngine();
+    
+    if (score > highScore) {
+      highScore = score;
+      highScoreComponent.text = 'HI: $highScore';
+      prefs.setInt('highScore', highScore);
+    }
+    
     overlays.add('GameOver');
   }
 
@@ -95,16 +138,13 @@ class FlappyGame extends FlameGame with TapCallbacks, HasCollisionDetection {
       if (bird.position.y > size.y - 120 || bird.position.y < 0) {
         gameOver();
       }
-    } else if (gameState == GameState.ready) {
-      // Keep bird hovering or static
+    } else if (gameState == GameState.welcome) {
       bird.velocity = 0;
-      bird.position = size / 2;
+      bird.position = Vector2(100, size.y / 2);
     }
   }
 
   void spawnPipe() {
-    // Ground is at y = size.y - 100
-    // We want the gap to be between 150 and size.y - 250
     double minCenter = 200;
     double maxCenter = size.y - 300;
     double centerY = minCenter + random.nextDouble() * (maxCenter - minCenter);
@@ -113,11 +153,9 @@ class FlappyGame extends FlameGame with TapCallbacks, HasCollisionDetection {
 
   @override
   void onTapDown(TapDownEvent event) {
-    if (gameState == GameState.ready) {
-      startGame();
-      bird.flap();
-    } else if (gameState == GameState.playing) {
+    if (gameState == GameState.playing) {
       bird.flap();
     }
+    // We handle Welcome start via Flutter button overlay to ensure zero latency overlap
   }
 }

@@ -1,5 +1,5 @@
 enum GameState {
-  ready,
+  welcome,
   playing,
   gameOver,
 }
